@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">PhoneBrowse</string>
+    <string name="back">Back</string>
+    <string name="reload">Reload</string>
+    <string name="menu">Menu</string>
+    <string name="address_hint">Web address</string>
+    <string name="task_hint">What should I do?</string>
+    <string name="send">Send</string>
+    <string name="stop">STOP</string>
+</resources>

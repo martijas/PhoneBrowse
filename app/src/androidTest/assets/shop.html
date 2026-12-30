@@ -1,0 +1,19 @@
+<!doctype html><html><head><title>Test Market</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>.card{cursor:pointer;height:120px}.hid{display:none}</style></head><body>
+<h1>Test Market</h1><p>Hello <b>there</b> friend</p><p class="hid">SECRET HIDDEN</p>
+<form id="search" action="/results"><input name="q" placeholder="Search items"><button>Go</button></form>
+<a id="item" href="https://example.com/marketplace/item/42/?ref=search&tracking=abc&keep=1">$80 Dell PowerEdge R710 please send offers, Pittsburgh, PA</a>
+<div class="card" id="card" onclick="document.title='card opened'"><span>Card listing $50</span></div>
+<div role="button" aria-label="Press enter to send" id="send" onclick="document.title='SENT'">➤</div>
+<div role="button" id="sneaky" onclick="document.getElementById('search').requestSubmit()">Continue</div>
+<div role="button" id="sneaky2" onclick="setTimeout(()=>document.getElementById('search').submit(),200)">Next</div>
+<input type="password" id="pw" placeholder="Password"><input id="cc" autocomplete="cc-number" placeholder="Number">
+<div contenteditable="true" aria-label="Note" id="note">old</div>
+<select id="sel" aria-label="Sort"><option>Newest</option><option value="p">Price low</option></select>
+<label><input type="checkbox" id="chk">Email me</label>
+<div id="host"></div>
+<div id="list"></div>
+<script>
+document.getElementById('host').attachShadow({mode:'open'}).innerHTML='<button type="button" onclick="document.title=\'shadow\'">Shadow open</button>';
+for(let i=0;i<300;i++){const d=document.createElement('p');d.innerHTML='<a href="/l/'+i+'">Listing number '+i+' with a longish title</a> price $'+i;document.getElementById('list').append(d);}
+</script></body></html>
