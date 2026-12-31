@@ -81,7 +81,7 @@ class MainActivity : Activity(), AgentLog {
             openAddress()
             true
         }
-        findViewById<Button>(R.id.back).setOnClickListener { browser.webView.goBack() }
+        findViewById<Button>(R.id.back).setOnClickListener { browser.goBack() }
         findViewById<Button>(R.id.reload).setOnClickListener { browser.webView.reload() }
         findViewById<Button>(R.id.menu).setOnClickListener(::showMenu)
         findViewById<Button>(R.id.send).setOnClickListener { send() }
@@ -112,7 +112,7 @@ class MainActivity : Activity(), AgentLog {
     override fun onBackPressed() = goBack()
 
     private fun goBack() {
-        if (browser.webView.canGoBack()) browser.webView.goBack() else moveTaskToBack(true)
+        if (!browser.goBack()) moveTaskToBack(true)
     }
 
     private fun openAddress() {

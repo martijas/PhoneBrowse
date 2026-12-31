@@ -42,6 +42,11 @@ jobs:
           arch: x86_64
           profile: pixel_6
           script: ./gradlew connectedDebugAndroidTest --console=plain
+      - name: Show failures
+        if: failure()
+        run: |
+          find app/build/outputs/androidTest-results -name '*.xml' -exec cat {} + |
+            grep -vE '^\s+at (java|android|androidx|org\.junit|dalvik|com\.android)' | cut -c1-1500
       - uses: actions/upload-artifact@v7
         if: always()
         with:
