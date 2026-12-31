@@ -1,6 +1,7 @@
 package com.phonebrowse
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
@@ -56,12 +57,33 @@ class WebViewBrowser(
             webView.reload()
         }
 
+    /**
+     * Keeps pages working while the app is in the background. Chromium pauses timers, input and
+     * loading of pages it believes nobody sees.
+     */
+    var keepActive = false
+        set(value) {
+            field = value
+            if (!value && !webView.isShown) (webView as SharedWebView).passOnVisibility()
+        }
+
+    private inner class SharedWebView(context: Context) : WebView(context) {
+        private var actual = VISIBLE
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            actual = visibility
+            super.onWindowVisibilityChanged(if (keepActive) VISIBLE else visibility)
+        }
+
+        fun passOnVisibility() = super.onWindowVisibilityChanged(actual)
+    }
+
     var webView: WebView = createWebView()
         private set
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
-        val view = WebView(container.context)
+        val view = SharedWebView(container.context)
         with(view.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true

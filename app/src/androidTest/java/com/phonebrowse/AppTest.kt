@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import okhttp3.RequestBody.Companion.toRequestBody
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -56,6 +57,11 @@ class AppTest {
             maxSteps = 40
             lastUrl = page()
         }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(
+                instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS,
+            )
+        }
         activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
@@ -63,6 +69,8 @@ class AppTest {
 
     @After fun tearDown() {
         instrumentation.runOnMainSync { activity.finish() }
+        waitFor("the activity to close") { activity.isDestroyed }
+        MainActivity.tunnelFactory = ::NgrokTunnel
         server.close()
     }
 
@@ -211,6 +219,93 @@ class AppTest {
         waitFor("answer") { "alive" in chat() }
         assertTrue(resultText(1), "Only http" in resultText(1))
         assertTrue(!activity.isDestroyed)
+    }
+
+    // --- Sharing ---
+
+    private var sharedPort = 0
+
+    private fun share() {
+        MainActivity.tunnelFactory = { _, _, _ ->
+            object : Tunnel {
+                override suspend fun open(port: Int) = "https://test.example".also { sharedPort = port }
+                override fun close() = Unit
+            }
+        }
+        ui { activity.startSharing() }
+        tapDialog("Copy for agent")
+        waitFor("sharing") { "Copied." in chat() }
+    }
+
+    private val http = okhttp3.OkHttpClient.Builder().readTimeout(java.time.Duration.ofSeconds(70)).build()
+
+    /** Calls a tool the way an outside agent does. */
+    private fun remote(tool: String, input: String = "{}"): JsonObject {
+        val request = okhttp3.Request.Builder()
+            .url("http://127.0.0.1:$sharedPort/tools/$tool")
+            .header("Authorization", "Bearer ${Settings(instrumentation.targetContext).authCode}")
+            .post(input.toRequestBody())
+            .build()
+        return http.newCall(request).execute().use { Json.parseToJsonElement(it.body.string()).jsonObject }
+    }
+
+    private fun JsonObject.text() = string("text")!!
+
+    private fun String.index(needle: String) =
+        lines().first { it.startsWith("[") && needle in it }.substringAfter("[").substringBefore("]").toInt()
+
+    @Test fun outsideAgentWorksWhileAppIsInBackground() {
+        share()
+        saveScreenshot("shared")
+        instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+        Thread.sleep(3000)
+        assertTrue("still visible", !ui { activity.hasWindowFocus() })
+
+        assertTrue(remote("navigate", """{"url":"${page("/market")}"}""").text().contains("/market"))
+        remote("scroll", """{"direction":"down","pages":3}""")
+        val list = remote("read_page").text()
+        val clicked = remote("click", """{"index":${list.index("Listing number 60 ")}}""").text()
+        assertTrue(clicked, "/l/60" in clicked)
+        val back = remote("back").text()
+        assertTrue(back, "/market" in back)
+        val jpeg = android.util.Base64.decode(remote("screenshot").string("image_jpeg_base64")!!, android.util.Base64.DEFAULT)
+        assertTrue(android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size).width in 700..800)
+        assertTrue("agent: navigate" in chat())
+    }
+
+    @Test fun outsideAgentStillNeedsConfirming() {
+        share()
+        val list = remote("read_page").text()
+        val password = remote("type", """{"index":${list.index("\"Password\"")},"text":"x","submit":false}""")
+        assertTrue(password.toString(), "Refused" in password.text())
+
+        instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+        Thread.sleep(2000)
+        val answer = java.util.concurrent.FutureTask { remote("click", """{"index":${list.index("\"Continue\"")}}""") }
+        Thread(answer).start()
+        val notifications = instrumentation.targetContext.getSystemService(android.app.NotificationManager::class.java)
+        waitFor("approval notification", 20) { notifications.activeNotifications.any { it.id == 2 } }
+        assertTrue("submitted without permission", "/results" !in pagesHit)
+        notifications.activeNotifications.first { it.id == 2 }.notification.contentIntent.send()
+        tapDialog("Cancel")
+        val text = answer.get(20, java.util.concurrent.TimeUnit.SECONDS).text()
+        assertTrue(text, "declined" in text)
+        assertTrue("submitted without permission", "/results" !in pagesHit)
+    }
+
+    @Test fun stoppingSharingClosesTheDoor() {
+        share()
+        assertEquals("true", remote("wait", """{"ms":10}""")["ok"].toString())
+        ShareService.stopRequested!!.let { ui { it() } }
+        assertTrue(runCatching { remote("read_page") }.exceptionOrNull() is java.io.IOException)
+        assertEquals(View.GONE, ui { activity.findViewById<View>(R.id.share_banner).visibility })
+    }
+
+    /** Uses the real ngrok library and service, up to the point where it wants a real account. */
+    @Test fun ngrokAnswers() {
+        val error = runCatching { kotlinx.coroutines.runBlocking { NgrokTunnel("not-a-real-token", "") {}.open(1) } }.exceptionOrNull()
+        android.util.Log.i("AppTest", "ngrok said: $error")
+        assertTrue("$error", error is TunnelException && "authtoken" in error.message!!)
     }
 
     private fun findWebView() =

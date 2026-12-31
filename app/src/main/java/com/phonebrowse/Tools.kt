@@ -6,6 +6,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -115,6 +116,8 @@ object Tools {
             ),
         )
     }
+
+    val names = definitions.mapNotNull { it.jsonObject.string("name") }
 
     suspend fun run(browser: Browser, name: String, input: JsonObject): ToolOutput {
         fun missing(key: String): Nothing = throw ToolException("Missing or invalid \"$key\" for $name.")

@@ -41,6 +41,22 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("desktop_site", false)
         set(v) = prefs.edit().putBoolean("desktop_site", v).apply()
 
+    /** From dashboard.ngrok.com; identifies the user's own ngrok account. */
+    var ngrokToken: String
+        get() = prefs.getString("ngrok_token", "")!!
+        set(v) = prefs.edit().putString("ngrok_token", v.trim()).apply()
+
+    var ngrokDomain: String
+        get() = prefs.getString("ngrok_domain", "")!!
+        set(v) = prefs.edit().putString("ngrok_domain", v.trim().removePrefix("https://").trimEnd('/')).apply()
+
+    /** What other agents must present. Kept between sessions, so they needn't be set up again. */
+    val authCode: String
+        get() = prefs.getString("auth_code", null) ?: renewAuthCode()
+
+    fun renewAuthCode(): String =
+        RemoteServer.newAuthCode().also { prefs.edit().putString("auth_code", it).apply() }
+
     var lastUrl: String
         get() = prefs.getString("last_url", "https://www.google.com/")!!
         set(v) = prefs.edit().putString("last_url", v).apply()
