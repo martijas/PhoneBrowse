@@ -161,13 +161,23 @@ const pb = (() => {
   function guard(approved) {
     const w = window;
     if (!w.__pbGuard) {
-      const g = w.__pbGuard = { until: 0, blocked: null };
+      const g = w.__pbGuard = { until: 0, blocked: null, tap: null };
       const block = form => {
         g.blocked = clean((form && (form.getAttribute('aria-label') || form.action)) || 'form', 200);
       };
       w.addEventListener('submit', e => {
         if (Date.now() < g.until) { e.preventDefault(); e.stopImmediatePropagation(); block(e.target); }
       }, true);
+      // If the page shifts just before the agent's tap lands, don't let it press something else.
+      for (const type of ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click']) {
+        w.addEventListener(type, e => {
+          if (!g.tap || Date.now() > g.tap.until || !e.isTrusted) return;
+          if (e.composedPath().includes(g.tap.el)) { g.tap.hit = true; return; }
+          if (g.tap.hit) return;
+          e.stopImmediatePropagation();
+          if (e.cancelable) e.preventDefault();
+        }, { capture: true, passive: false });
+      }
       const native = HTMLFormElement.prototype.submit;
       HTMLFormElement.prototype.submit = function () {
         if (Date.now() < g.until) block(this); else native.call(this);
@@ -177,10 +187,45 @@ const pb = (() => {
     w.__pbGuard.until = approved ? 0 : Date.now() + 5000;
   }
 
+  // Where to tap to hit el, as fractions of the visible area, or null if something covers it.
+  function tapSpot(el) {
+    const vv = window.visualViewport;
+    const area = vv ? { x: vv.offsetLeft, y: vv.offsetTop, w: vv.width, h: vv.height }
+      : { x: 0, y: 0, w: innerWidth, h: innerHeight };
+    // A link that wraps over lines can have a gap in its middle, so try its pieces too.
+    for (const r of [el.getBoundingClientRect(), ...el.getClientRects()]) {
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const fx = (x - area.x) / area.w, fy = (y - area.y) / area.h;
+      if (!(fx > 0 && fx < 1 && fy > 0 && fy < 1)) continue;
+      let hit = document.elementFromPoint(x, y);
+      while (hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint(x, y) &&
+             hit.shadowRoot.elementFromPoint(x, y) !== hit) hit = hit.shadowRoot.elementFromPoint(x, y);
+      for (let e = hit; e; e = parentOf(e)) if (e === el) return { x: fx, y: fy };
+    }
+    return null;
+  }
+
+  function scriptClick(el) {
+    const r = el.getBoundingClientRect();
+    const at = {
+      bubbles: true, cancelable: true, composed: true, view: window, button: 0,
+      clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+    };
+    const ptr = { ...at, pointerId: 1, pointerType: 'touch', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...ptr, buttons: 1 }));
+    el.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1 }));
+    if (el.focus) el.focus({ preventScroll: true });
+    el.dispatchEvent(new PointerEvent('pointerup', ptr));
+    el.dispatchEvent(new MouseEvent('mouseup', at));
+    // A real click() runs default actions (links, checkboxes) but carries no coordinates.
+    if (el.click) el.click(); else el.dispatchEvent(new MouseEvent('click', at));
+  }
+
   const STALE = i => ({ error: `No element ${i} on the page now. Call read_page to get fresh numbers.` });
 
   return {
     readPage(limit) {
+      if (!document.documentElement) return { error: 'The page has not started loading yet. Wait and try again.' };
       for (const n of walk(document)) if (n.nodeType === 1) n.removeAttribute(ATTR);
       const se = document.scrollingElement || document.documentElement;
       const above = Math.round(se.scrollTop);
@@ -264,21 +309,24 @@ const pb = (() => {
       const risk = clickRisk(el);
       if (risk && !approved) return { confirm: risk, what };
       el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      const r = el.getBoundingClientRect();
-      const at = {
-        bubbles: true, cancelable: true, composed: true, view: window, button: 0,
-        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
-      };
       guard(approved);
-      const ptr = { ...at, pointerId: 1, pointerType: 'touch', isPrimary: true };
-      el.dispatchEvent(new PointerEvent('pointerdown', { ...ptr, buttons: 1 }));
-      el.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1 }));
-      if (el.focus) el.focus({ preventScroll: true });
-      el.dispatchEvent(new PointerEvent('pointerup', ptr));
-      el.dispatchEvent(new MouseEvent('mouseup', at));
-      // A real click() runs default actions (links, checkboxes) but carries no coordinates.
-      if (el.click) el.click(); else el.dispatchEvent(new MouseEvent('click', at));
-      return { text: `Clicked ${what}` };
+      const text = `Clicked ${what}`;
+      const spot = tapSpot(el);
+      if (!spot) { scriptClick(el); return { text }; }
+      // The app now taps there for real. Pages can tell a real tap from a scripted click, and
+      // the browser only keeps proper history for real ones.
+      window.__pbGuard.tap = { el, until: Date.now() + 1500, hit: false };
+      return { text, tapX: spot.x, tapY: spot.y };
+    },
+
+    // Falls back to a scripted click when the tap from click() didn't arrive or would have hit
+    // something else. After a navigation the guard is gone, and so is the reason to check.
+    finishTap() {
+      const tap = window.__pbGuard && window.__pbGuard.tap;
+      if (!tap) return {};
+      window.__pbGuard.tap = null;
+      if (!tap.hit && tap.el.isConnected) scriptClick(tap.el);
+      return {};
     },
 
     // A submission the guard held back since the last click, or null.

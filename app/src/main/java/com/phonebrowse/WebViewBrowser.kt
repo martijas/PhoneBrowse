@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
 import android.util.Base64
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -90,6 +92,13 @@ class WebViewBrowser(
         normalize(url)?.let(webView::loadUrl)
     }
 
+    /** One page back, or false if there is none. Unlike WebView.goBack, never skips pages. */
+    fun goBack(): Boolean {
+        if (webView.copyBackForwardList().currentIndex <= 0) return false
+        webView.goBackOrForward(-1)
+        return true
+    }
+
     fun destroy() {
         container.removeAllViews()
         webView.destroy()
@@ -163,22 +172,47 @@ class WebViewBrowser(
         return "Loaded. ${where(quiet)}"
     }
 
-    override suspend fun readPage(): String = callJs("readPage($MAX_PAGE_CHARS)").text()
+    override suspend fun readPage(): String = run {
+        // Straight away unless the page is still busy, e.g. the user just opened it.
+        settle(maxMs = 10_000)
+        callJs("readPage($MAX_PAGE_CHARS)").text()
+    }
 
     override suspend fun click(index: Int): String {
         beginAction()
-        var result = callJs("click($index, false)")
-        result = askIfNeeded(result) { callJs("click($index, true)") }
+        var result = press(index, approved = false)
+        result = askIfNeeded(result) { press(index, approved = true) }
         delay(CLICK_EFFECT_MS)
         var quiet = settle()
         // The click may have set off a form submission that its label didn't give away.
         val late = callJs("takeBlocked()")
         if (late.string("confirm") != null) {
-            result = askIfNeeded(late) { callJs("click($index, true)") }
+            result = askIfNeeded(late) { press(index, approved = true) }
             delay(CLICK_EFFECT_MS)
             quiet = settle()
         }
         return "${result.text()}. ${where(quiet)}"
+    }
+
+    /** Checks and prepares the click in the page, then taps the spot it names. */
+    private suspend fun press(index: Int, approved: Boolean): JsonObject {
+        val result = callJs("click($index, $approved)")
+        val x = result.string("tapX")?.toFloat() ?: return result
+        val y = result.string("tapY")?.toFloat() ?: return result
+        val downAt = SystemClock.uptimeMillis()
+        touchAt(MotionEvent.ACTION_DOWN, downAt, x, y)
+        delay(60)
+        touchAt(MotionEvent.ACTION_UP, downAt, x, y)
+        delay(CLICK_EFFECT_MS)
+        callJs("finishTap()")
+        return result
+    }
+
+    private fun touchAt(action: Int, downAt: Long, x: Float, y: Float) {
+        val event = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x * webView.width, y * webView.height, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        webView.dispatchTouchEvent(event)
+        event.recycle()
     }
 
     override suspend fun type(index: Int, text: String, submit: Boolean): String {
@@ -205,9 +239,8 @@ class WebViewBrowser(
     }
 
     override suspend fun back(): String {
-        if (!webView.canGoBack()) throw ToolException("There is no earlier page to go back to.")
         beginAction()
-        webView.goBack()
+        if (!goBack()) throw ToolException("There is no earlier page to go back to.")
         delay(CLICK_EFFECT_MS)
         return "Went back. ${where(settle())}"
     }

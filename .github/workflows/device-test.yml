@@ -51,8 +51,8 @@ jobs:
         if: always()
         run: |
           sudo apt-get install -yq imagemagick >/dev/null 2>&1
-          for f in $(find app/build/outputs/connected_android_test_additional_output -name '*.png' -o -name '*.jpg'); do
-            echo "IMG $(basename $f) $(convert $f -resize 540x -quality 60 jpg:- | base64 -w0)"; done
+          find app/build/outputs/connected_android_test_additional_output \( -name '*.png' -o -name '*.jpg' \) -print0 | while IFS= read -r -d '' f; do
+            echo "IMG $(basename "$f") $(convert "$f" -resize 540x -quality 60 jpg:- | base64 -w0)"; done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
